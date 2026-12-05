@@ -1,0 +1,73 @@
+name: Recovery isolated MySQL acceptance
+on:
+  push:
+    branches: [validation/recovery-20261205]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-recovery-ci-only
+          MYSQL_DATABASE: ainative_recovery_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pisolated-recovery-ci-only"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_USER: root
+      DB_PASSWORD: isolated-recovery-ci-only
+      DB_NAME: ainative_recovery_ci
+      AINATIVE_ISOLATED_TEST: '1'
+      TMPDIR: ${{ runner.temp }}
+      AINATIVE_RECOVERY_STATE: ${{ runner.temp }}/.recovery-state.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: zhangxiaomeng880-ui/department-registration-admin
+          ref: e4cba9d8195639f8c8d442d01648022115302d7c
+          path: .recovery-admin
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: node scripts/migrate-runtime.mjs
+      - run: node scripts/migrate-runtime.mjs
+      - run: node --experimental-vm-modules --test test/domain-presets-readonly.unit.test.mjs test/frontend-sync-api.test.mjs test/m31-file-access.test.mjs test/knowledge-authorization.unit.test.mjs
+      - working-directory: .recovery-admin/apps/ai-native-console
+        run: npm run check
+      - name: Write isolated SQL Runtime BFF and private session evidence
+        run: node validation/recovery-console-db.mjs write
+      - name: Restart the actual isolated MySQL service
+        env:
+          MYSQL_CONTAINER_ID: ${{ job.services.mysql.id }}
+        run: |
+          test -n "$MYSQL_CONTAINER_ID"
+          before=$(docker inspect --format '{{.State.StartedAt}}' "$MYSQL_CONTAINER_ID")
+          echo "MySQL before restart: $before"
+          docker restart "$MYSQL_CONTAINER_ID"
+          for attempt in $(seq 1 60); do
+            if [ "$(docker inspect --format '{{.State.Health.Status}}' "$MYSQL_CONTAINER_ID")" = healthy ]; then
+              after=$(docker inspect --format '{{.State.StartedAt}}' "$MYSQL_CONTAINER_ID")
+              test "$before" != "$after"
+              echo "MySQL after restart: $after"
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Verify same SQL Runtime BFF project and original cookie in new processes
+        run: node validation/recovery-console-db.mjs verify
+      - name: Remove private temporary session and state files
+        if: always()
+        run: node validation/recovery-console-db.mjs cleanup

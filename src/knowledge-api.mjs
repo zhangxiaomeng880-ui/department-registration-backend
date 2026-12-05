@@ -9,8 +9,15 @@ import {
 } from './knowledge-retrieval.mjs';
 
 export const handleKnowledgeRoute = async (req, res, url, helpers) => {
-  const { json, readBody } = helpers;
+  const { json, readBody, principal } = helpers;
   if (!url.pathname.startsWith('/api/runtime/knowledge/')) return false;
+
+  // These legacy records have no tenant/workspace ownership contract yet.
+  // Keep access administrative until scoped storage and filtering are migrated.
+  if (principal?.platformAdmin !== true) {
+    json(res, 403, { error: 'KNOWLEDGE_ADMIN_REQUIRED' });
+    return true;
+  }
 
   if (req.method === 'POST' && url.pathname === '/api/runtime/knowledge/sources') {
     const result = await registerKnowledgeSource(await readBody(req));

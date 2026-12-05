@@ -55,7 +55,7 @@ const route = async (req, res) => {
   if (await handleGithubOidcBridgeRoute(req, res, url, { json, readBody })) return;
   let runtimePrincipal=null;
   if (url.pathname.startsWith('/api/runtime/')) runtimePrincipal=await authorizeRuntimeRequest(req);
-  if (await handleKnowledgeRoute(req, res, url, { json, readBody })) return;
+  if (await handleKnowledgeRoute(req, res, url, { json, readBody, principal:runtimePrincipal })) return;
   if (await handleRequirementCompletionRoute(req, res, url, { json, readBody, principal:runtimePrincipal })) return;
   if (await handleM31FileAccessRoute(req, res, url, { json, principal:runtimePrincipal })) return;
   if (await handleFrontendSyncRoute(req, res, url, { json, principal:runtimePrincipal })) return;
