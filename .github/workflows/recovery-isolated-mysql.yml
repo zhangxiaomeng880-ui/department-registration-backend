@@ -26,9 +26,10 @@ jobs:
       DB_PASSWORD: isolated-recovery-ci-only
       DB_NAME: ainative_recovery_ci
       AINATIVE_ISOLATED_TEST: '1'
-      TMPDIR: ${{ runner.temp }}
-      AINATIVE_RECOVERY_STATE: ${{ runner.temp }}/.recovery-state.json
     steps:
+      - name: Configure private runner temporary directory
+        run: |
+          printf 'TMPDIR=%s\nAINATIVE_RECOVERY_STATE=%s/.recovery-state.json\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -71,3 +72,4 @@ jobs:
       - name: Remove private temporary session and state files
         if: always()
         run: node validation/recovery-console-db.mjs cleanup
+
