@@ -1,0 +1,89 @@
+name: Isolated OIDC receipt check
+
+permissions:
+  contents: read
+  id-token: write
+
+on:
+  push:
+    branches:
+      - validation/ainative-v3-oidc-99f8271
+
+jobs:
+  m28-6-github-oidc-executor-receipt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: ai_native_runtime
+          MYSQL_USER: ai_native_runtime
+          MYSQL_PASSWORD: ci
+          MYSQL_ROOT_PASSWORD: ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check module and test identities
+        run: |
+          test "$(git rev-parse HEAD:src/github-oidc-bridge.mjs)" = 21c6c30a23cefaf57ecb49362403b0055424e2bd
+          test "$(git rev-parse HEAD:test/github-oidc-executor-receipt.test.mjs)" = d0654232d435464bacc14969e36c7d52e53da2aa
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Apply Runtime migrations twice
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_NAME: ai_native_runtime
+          DB_USER: ai_native_runtime
+          DB_PASSWORD: ci
+        run: |
+          npm run migrate:runtime
+          npm run migrate:runtime
+
+      - name: Validate signed receipt in disposable database
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_NAME: ai_native_runtime
+          DB_USER: ai_native_runtime
+          DB_PASSWORD: ci
+          MYSQL_URL: mysql://ai_native_runtime:ci@127.0.0.1:3306/ai_native_runtime
+          PORT: 5001
+          RUNTIME_API_BASE_URL: http://127.0.0.1:5001
+          RUNTIME_REQUIRE_AUTH: "true"
+          RUNTIME_API_TOKEN: m286-platform-token
+          RUNTIME_COMMIT_SHA: ${{ github.sha }}
+          RUNTIME_ENABLE_INTERNAL_TEST_ADAPTER: "true"
+          OPENAI_API_KEY: test
+          OPENAI_MODEL: test-model
+          OPENAI_BASE_URL: http://127.0.0.1:4010/v1
+          OPENAI_TIMEOUT_MS: 10000
+          GITHUB_OIDC_AUDIENCE: ai-native-runtime-staging-bridge
+          GITHUB_OIDC_EXPECTED_REPOSITORY: zhangxiaomeng880-ui/department-registration-backend
+          GITHUB_OIDC_EXPECTED_REF: refs/heads/validation/ainative-v3-oidc-99f8271
+          GITHUB_OIDC_EXPECTED_WORKFLOW_REF: zhangxiaomeng880-ui/department-registration-backend/.github/workflows/isolated-receipt-check.yml@refs/heads/validation/ainative-v3-oidc-99f8271
+        run: |
+          set -eu
+          node src/server.mjs > /tmp/local-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            curl -fs http://127.0.0.1:5001/ready >/dev/null && break
+            sleep 1
+          done
+          curl -fs http://127.0.0.1:5001/ready >/dev/null
+          node test/github-oidc-executor-receipt.test.mjs > /tmp/local-check.log 2>&1
+          echo OIDC_RECEIPT_PASS
